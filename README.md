@@ -1,4 +1,4 @@
-# xnu-liuqin-camera
+# XNU-liuqin-camera
 
 Xiaomi Pad 6 Pro (`liuqin`, Qualcomm SM8475 / Snapdragon 8+ Gen 1) native camera, VCM autofocus, and PM8350C flash/torch driver for **XNU (macOS / iPadOS / Darwin)**, ported based on **HakiOS**.
 
