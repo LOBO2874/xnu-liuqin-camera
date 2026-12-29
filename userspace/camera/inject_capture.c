@@ -626,6 +626,83 @@ hook_ptn_flip_h(id self, SEL sel, BOOL flip)
 	}
 }
 
+
+static CFDictionaryRef
+rewrite_movie_vsettings_dict(CFDictionaryRef dict)
+{
+	if (!dict || CFGetTypeID(dict) != CFDictionaryGetTypeID()) return NULL;
+	CFTypeRef codec = CFDictionaryGetValue(dict, CFSTR("AVVideoCodecKey"));
+	CFTypeRef wn = CFDictionaryGetValue(dict, CFSTR("AVVideoWidthKey"));
+	CFTypeRef hn = CFDictionaryGetValue(dict, CFSTR("AVVideoHeightKey"));
+	char cbuf[32] = "?";
+	int w = 0, h = 0;
+	if (codec && CFGetTypeID(codec) == CFStringGetTypeID()) {
+		CFStringGetCString((CFStringRef)codec, cbuf, sizeof(cbuf), kCFStringEncodingUTF8);
+	}
+	if (wn && CFGetTypeID(wn) == CFNumberGetTypeID()) CFNumberGetValue((CFNumberRef)wn, kCFNumberIntType, &w);
+	if (hn && CFGetTypeID(hn) == CFNumberGetTypeID()) CFNumberGetValue((CFNumberRef)hn, kCFNumberIntType, &h);
+
+	int nw = w, nh = h;
+	if (w > 0 && h > 0 && (w > 640 || h > 480)) {
+		double sx = 640.0 / (double)w;
+		double sy = 480.0 / (double)h;
+		double sc = sx < sy ? sx : sy;
+		nw = (((int)(w * sc + 8.0)) / 16) * 16;
+		nh = (((int)(h * sc + 8.0)) / 16) * 16;
+		if (nw < 320) nw = 320;
+		if (nh < 240) nh = 240;
+	}
+
+	CFMutableDictionaryRef m = CFDictionaryCreateMutableCopy(NULL, 0, dict);
+	if (!m) return NULL;
+	CFDictionarySetValue(m, CFSTR("AVVideoCodecKey"), CFSTR("avc1"));
+	if (nw != w || nh != h) {
+		CFNumberRef nwn = CFNumberCreate(NULL, kCFNumberIntType, &nw);
+		CFNumberRef nhn = CFNumberCreate(NULL, kCFNumberIntType, &nh);
+		if (nwn) { CFDictionarySetValue(m, CFSTR("AVVideoWidthKey"), nwn); CFRelease(nwn); }
+		if (nhn) { CFDictionarySetValue(m, CFSTR("AVVideoHeightKey"), nhn); CFRelease(nhn); }
+	}
+	CFMutableDictionaryRef mcp = CFDictionaryCreateMutable(NULL,0,&kCFTypeDictionaryKeyCallBacks,&kCFTypeDictionaryValueCallBacks);
+	if (mcp) {
+		int interval=1;
+		CFNumberRef key=CFNumberCreate(NULL,kCFNumberIntType,&interval);
+		if (key) { CFDictionarySetValue(mcp,CFSTR("MaxKeyFrameInterval"),key); CFRelease(key); }
+		CFDictionarySetValue(mcp,CFSTR("ProfileLevel"),CFSTR("H264_Baseline_AutoLevel"));
+		CFDictionarySetValue(mcp,CFSTR("AllowFrameReordering"),kCFBooleanFalse);
+		CFDictionarySetValue(mcp,CFSTR("RealTime"),kCFBooleanTrue);
+		CFDictionarySetValue(m,CFSTR("AVVideoCompressionPropertiesKey"),mcp);
+		CFRelease(mcp);
+	}
+	static int logged = 0;
+	if (logged < 8) {
+		logged++;
+		cam5_trace("movie vsettings %dx%d %s -> %dx%d avc1 intra", w, h, cbuf, nw, nh);
+	}
+	return m;
+}
+
+typedef id (*id_getter_fn)(id, SEL);
+static id_getter_fn orig_movie_vsettings;
+static id
+hook_movie_vsettings(id self, SEL sel)
+{
+	id dict = orig_movie_vsettings ? orig_movie_vsettings(self, sel) : nil;
+	CFDictionaryRef m = rewrite_movie_vsettings_dict((CFDictionaryRef)dict);
+	return m ? (id)CFAutorelease(m) : dict;
+}
+
+typedef void (*void_id_fn)(id, SEL, id);
+static void_id_fn orig_movie_set_vsettings;
+static void
+hook_movie_set_vsettings(id self, SEL sel, id dict)
+{
+	CFDictionaryRef m = rewrite_movie_vsettings_dict((CFDictionaryRef)dict);
+	if (orig_movie_set_vsettings) {
+		orig_movie_set_vsettings(self, sel, m ? (id)m : dict);
+	}
+	if (m) CFRelease(m);
+}
+
 static void
 register_hevc_encoder(void)
 {
@@ -755,6 +832,21 @@ camera_init(void)
 	    (IMP)no_prewarm, NULL);
 	preview_path();
 	register_hevc_encoder();
+	{
+		Class mrs = objc_getClass("FigCaptureMovieFileRecordingSettings");
+		Method mm = mrs ? class_getInstanceMethod(mrs, sel_registerName("videoSettings")) : NULL;
+		if (mm) {
+			orig_movie_vsettings = (id_getter_fn)method_getImplementation(mm);
+			method_setImplementation(mm, (IMP)hook_movie_vsettings);
+		}
+		Method ms = mrs ? class_getInstanceMethod(mrs, sel_registerName("setVideoSettings:")) : NULL;
+		if (ms) {
+			orig_movie_set_vsettings = (void_id_fn)method_getImplementation(ms);
+			method_setImplementation(ms, (IMP)hook_movie_set_vsettings);
+		}
+
+		cam5_trace("movie avc1 intra 640x480 settings=%d/%d", mm != NULL, ms != NULL);
+	}
 	say("hakios: cameracaptured: the camera is the kernel's (/dev/hakios-camera)\n");
 }
 

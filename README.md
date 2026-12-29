@@ -66,6 +66,21 @@ cam=5 cam_after=45 torch=3 metal_procs=com.apple.WebKit.GPU,Camera,cameracapture
 
 ---
 
+### Movie recording / 视频录像
+
+Camera.app uses real-time H.264 Baseline for movie recording. The capture
+library caps movie settings at 640×480, requests a keyframe every frame
+and disables frame reordering. This keeps the software encoder from
+holding the scaler buffers until recording times out. Intra-only encoding
+can increase file size. The RAW10 sensor modes are unchanged.
+
+在小米平板 6 Pro 的 iPadOS 27 上，后摄录制约 7 秒和 15 秒后均可保存，
+并在「照片」中回放画面和声音。此设置只影响新录像。较高分辨率、长时间录像
+和前摄长录像尚未验证。高负载下偶发双 SOF，可能短暂停顿。
+
+For a smoke test, record speech for at least 10 seconds, stop recording,
+then open the new clip in Photos. Check motion and audio through the end.
+
 ## Disclaimer / 免责声明
 
 This repository contains **only** clean-room / open-source driver code and tooling. No Apple or Qualcomm proprietary firmware, binaries, or device trees are included.
